@@ -1,0 +1,282 @@
+# BioAssist AI — Distributor Support System (frontend foundation)
+
+Prototype frontend for **Biorad Medisys**: one React app, two role-based portals
+(`DISTRIBUTOR` and `ADMIN`) sharing a single REST contract. This repository is the
+**foundation build**: design system, both portal shells, authentication, the swappable
+API layer with mock data, and a scaffolded route for every screen.
+
+All products, distributors and tickets shown are fictional (synthetic data).
+
+---
+
+## Stack
+
+| Concern | Choice |
+| --- | --- |
+| Framework | React 19 + **TanStack Start** (Vite, file-based routes, SSR-capable) |
+| Language | JavaScript / JSX (no TypeScript) |
+| Styling | Tailwind CSS + CSS custom properties |
+| Motion | framer-motion (respects `prefers-reduced-motion`) |
+| Icons | lucide-react |
+| Charts | recharts |
+| HTTP | axios, isolated behind `src/api/` |
+
+**Routing note for handoff:** the brief specified React Router v6. This build runs on the
+platform's TanStack Start router, which is file-based: every file in `src/routes/` is a
+route and links use `<Link to="…">` from `@tanstack/react-router`. The page/component
+structure, URLs, guards and data contracts are unchanged, so porting a screen to React
+Router is a mechanical swap (`src/routes` → `<Route>` elements) rather than a rewrite.
+
+---
+
+## Run and configure
+
+```bash
+npm install
+npm run dev
+```
+
+Environment variables — copy the example file once:
+
+```bash
+cp .env.example .env
+```
+
+```bash
+VITE_API_BASE_URL=http://localhost:8000/api   # FastAPI base URL
+VITE_USE_MOCK=true                            # true = local mocks, false = real API
+```
+
+Mock mode is **on by default** when `VITE_USE_MOCK` is absent, so the app runs with no
+backend. To switch to the real API:
+
+1. Set `VITE_API_BASE_URL` to the FastAPI base URL (it already includes `/api`).
+2. Set `VITE_USE_MOCK=false`.
+3. Restart `npm run dev` — Vite reads environment variables at startup.
+
+Every API module keeps the same signature and response shape in both modes, so no screen
+changes.
+
+### Demo accounts (mock mode only)
+
+| Portal | Email | Password |
+| --- | --- | --- |
+| Distributor | `distributor@biorad.demo` | `demo1234` |
+| Admin | `admin@biorad.demo` | `demo1234` |
+
+The sign-in screen also exposes **Use demo Distributor** / **Use demo Admin** buttons and
+a role switcher that pre-fills the matching credentials.
+
+---
+
+## Folder map
+
+```
+src/
+  api/                 HTTP layer — components never import axios
+    client.js          axios instance, JWT interceptor, 401 handling, USE_MOCK
+    auth.js            login, me, logout
+    chat.js            sendMessage, listMessages
+    products.js        listProducts, getProduct
+    onboarding.js      getOnboarding, completeStep
+    documents.js       listDocuments, uploadDocument
+    tickets.js         listTickets, getTicket, createTicket, addComment
+    admin.js           getOverview, listDistributors, listKnowledgeBase, getAnalytics
+  mocks/               sample data + 400–800ms latency helpers
+    index.js           delay, randomDelay, mockError
+    auth.js            demo users, login/me/logout
+    data.js            products, tickets, documents, onboarding, distributors, analytics
+  components/
+    kit/               design-system primitives (Button, Card, DataTable, …)
+    layout/            Sidebar, Topbar, PortalShell, PageHeader, RequireRole, Footer
+    login/             BrandPanel, LoginForm, MiniChat
+    brand/             LogoMark
+    uikit/             sections shown on /ui-kit
+  context/AuthContext.jsx   session, role, login, logout, loading
+  hooks/useCountUp.js
+  layouts/             DistributorLayout, AdminLayout (shell + role guard)
+  lib/                 session storage, navigation map, utils
+  pages/               screens (placeholders for now)
+  routes/              TanStack file routes — one file per URL
+```
+
+---
+
+## Auth and roles
+
+- `AuthContext` persists `{ token, user }` in `localStorage` under `bioassist.session`.
+- On load it calls `GET /auth/me` to refresh the user; a failure clears the session.
+- `401` clears the session and redirects to `/portal-login`; `403` redirects to
+  `/forbidden`; a `422` `{ detail: [...] }` body is mapped to per-field messages.
+- A request that never reaches the server shows a friendly message with a retry button on
+  every data screen.
+- Roles are exactly `DISTRIBUTOR` and `ADMIN`.
+- `RequireRole` (in `src/components/layout/RequireRole.jsx`) guards each portal:
+  not signed in → `/portal-login`, wrong role → `/forbidden`.
+- After sign-in: `DISTRIBUTOR → /app`, `ADMIN → /admin`.
+
+The platform-level account gate (`/login`, `/register`, `/reset-password`, `/mfa`) wraps
+the whole app; the BioAssist session described above is the product's own portal session.
+
+---
+
+## API contract (what the FastAPI backend must serve)
+
+All payloads use `snake_case` fields, string IDs and ISO-8601 dates. Every request goes
+through `src/api/`; components never import axios.
+
+| Function | Method | Path | Response |
+| --- | --- | --- | --- |
+| `login` | POST | `/auth/login` | `{ token, user }` |
+| `me` | GET | `/auth/me` | `user` |
+| `logout` | POST | `/auth/logout` | `{ detail }` |
+| `getDistributorOverview` | GET | `/distributor/overview` | `{ open_tickets, onboarding_percent, documents_pending, questions_asked, sparks, recent_tickets, steps, next_step }` |
+| `listConversations` | GET | `/chat/conversations` | `{ items }` |
+| `listMessages` | GET | `/chat/conversations/{id}/messages` | `{ items }` |
+| `createConversation` | POST | `/chat/conversations` | `conversation` |
+| `askQuestion` | POST | `/chat/query` | assistant message `{ id, role, content, abstained, sources[], created_at }` |
+| `listProducts` | GET | `/products?q=&category=&status=` | `{ items, total }` |
+| `listCategories` | GET | `/products/categories` | `{ items }` |
+| `getProduct` | GET | `/products/{id}` | `product` |
+| `createProduct` | POST | `/products` | `product` |
+| `updateProduct` | PATCH | `/products/{id}` | `product` |
+| `deleteProduct` | DELETE | `/products/{id}` | `{ detail }` |
+| `getOnboarding` | GET | `/onboarding` | `{ steps, percent_complete, next_step }` |
+| `completeStep` | POST | `/onboarding/steps/{step_id}/complete` | `{ steps, percent_complete, next_step }` |
+| `listDocuments` | GET | `/documents` | `{ items }` |
+| `analyzeDocument` | POST | `/documents/analyse` (multipart) | `document` |
+| `listTickets` | GET | `/tickets?status=&priority=&category=` | `{ items }` |
+| `getTicket` | GET | `/tickets/{id}` | `ticket` |
+| `createTicket` | POST | `/tickets` | `ticket` |
+| `addComment` | POST | `/tickets/{id}/comments` | `comment` |
+| `updateTicket` | PATCH | `/tickets/{id}` | `ticket` |
+| `addSupportReply` | POST | `/tickets/{id}/replies` | `ticket` |
+| `getAdminOverview` | GET | `/admin/overview` | `{ stats, trends, sparks, questions_per_day, tickets_by_category, latest_tickets, system_health }` |
+| `listDistributors` | GET | `/admin/distributors?status=` | `{ items }` |
+| `createDistributor` | POST | `/admin/distributors` | `distributor` |
+| `updateDistributor` | PATCH | `/admin/distributors/{id}` | `distributor` |
+| `listManuals` | GET | `/admin/knowledge` | `{ items }` |
+| `uploadManual` | POST | `/admin/knowledge` (multipart) | `manual` |
+| `deleteManual` | DELETE | `/admin/knowledge/{id}` | `{ detail }` |
+| `getAnalytics` | GET | `/admin/analytics?range=` | `{ questions_over_time, totals, abstain_rate, top_products, resolution, top_unanswered }` (range: 7, 14 or 30 days) |
+| `listTeam` | GET | `/admin/team` | `{ items }` |
+
+Uploads (`analyzeDocument`, `uploadManual`) post `multipart/form-data` built with
+`FormData` and report progress through axios `onUploadProgress`, so the UI shows a real
+progress bar.
+
+Error contract:
+
+- `401` — session cleared, redirect to `/portal-login`.
+- `403` — redirect to `/forbidden`.
+- `422` — `{ "detail": [{ "loc": ["body", "email"], "msg": "..." }] }`; the form shows the
+  message under the matching field.
+- Network failure — friendly message with a retry button on the screen.
+
+Auth header on every request: `Authorization: Bearer <token>` (added by the interceptor).
+
+---
+
+## Design system
+
+Tokens live in `src/index.css` (CSS variables) and `tailwind.config.js` (Tailwind theme).
+
+- **Ink** `#0B1B2B`, **ink-soft** `#12283D` — dark surfaces, sidebar, hero
+- **Brand teal** `#0E7490`, **aqua** `#22D3EE`, **mint** `#34D399`
+- Signature gradient: `linear-gradient(135deg,#0E7490 0%,#22D3EE 60%,#34D399 100%)`
+  (`bg-signature`), used on dark surfaces, indicators and data accents.
+  Primary buttons use `bg-signature-primary`, a deeper teal gradient, so white label
+  text keeps 4.5:1 contrast.
+- **Canvas** `#F4F8FB`, **surface** `#FFFFFF`, hairline `slate-200/60`
+- Status: warning `#F59E0B`, danger `#DC2626`, success `#10B981`
+- Type: `Sora` (headings), `Inter` (body), `JetBrains Mono` (IDs, counts, ticket numbers)
+- Shape: `rounded-2xl` cards, 1px hairlines, soft layered shadows (`shadow-card`,
+  `shadow-lift`), frosted top bar (`.glass`), faint hex grid (`.hex-grid`)
+- Focus rings are cyan; scrollbars are thin; `prefers-reduced-motion` disables motion.
+
+### Component kit (`src/components/kit/`)
+
+`Button` · `Card` · `GlassCard` · `Badge` · `Modal` · `ConfirmDialog` · `DataTable` ·
+`StatCard` · `EmptyState` · `Skeleton` · `toast` · `FileDropzone` · `Stepper` ·
+`ChatMessage` · `Tabs` · `SearchInput` · `Avatar` · `ProgressBar` · `Tooltip` ·
+`CommandPalette`
+
+Every state (hover, focus, loading, disabled, empty, skeleton) is demonstrated at
+**`/ui-kit`** — open it while reviewing the handoff.
+
+### Shell behaviour
+
+- 252px ink sidebar, collapsible to a 76px icon rail (persisted per portal),
+  drawer navigation below `lg`.
+- Frosted 64px top bar: command-palette search trigger, notifications, user menu.
+- **⌘K / Ctrl+K** opens the command palette for the current portal.
+- Content is capped at 1280px; the page never scrolls horizontally.
+- Footer on every portal page: prototype/synthetic-data notice.
+
+---
+
+## Routes
+
+**Distributor** (`DISTRIBUTOR` role): `/app` · `/app/chat` · `/app/products` ·
+`/app/onboarding` · `/app/documents` · `/app/tickets`
+
+**Admin** (`ADMIN` role): `/admin` · `/admin/distributors` · `/admin/products` ·
+`/admin/knowledge` · `/admin/tickets` · `/admin/analytics`
+
+**Shared**: `/portal-login` (product sign-in) · `/forbidden` (403) · any unknown URL (404) ·
+`/ui-kit` (component gallery)
+
+---
+
+## Adding a screen
+
+1. Add the API call in `src/api/<domain>.js` (mock branch first, then the axios branch).
+2. Create the page in `src/pages/`.
+3. Add the route file under `src/routes/_authed/` (e.g. `app.chat.jsx` →
+   `createFileRoute("/_authed/app/chat")`).
+4. Add the nav entry in `src/lib/navigation.js` — the sidebar and ⌘K palette read from it.
+
+## Build status
+
+**Distributor portal is complete** against the mock layer:
+
+- `/app` — bento dashboard: gradient hero with ask-the-assistant input, four count-up
+  stat cards with sparklines, quick actions, recent tickets, onboarding mini-stepper.
+- `/app/chat` — grounded assistant: conversation list, streaming answers with cited
+  source chips, hover snippets, collapsible sources panel, abstained escalation card,
+  feedback / copy / regenerate, auto-sending `?q=`.
+- `/app/products` and `/app/products/:id` — searchable catalogue, category chips,
+  specs, versioned manuals, ask-about-this-product handoff.
+- `/app/onboarding` — animated readiness ring, expandable five-step stepper with
+  document checklists, confetti on completion.
+- `/app/documents` — drag-and-drop upload, simulated OCR pipeline with scanning
+  animation, extracted-field result card, upload history.
+- `/app/tickets`, `/app/tickets/new`, `/app/tickets/:id` — tabbed list, creation form
+  with priority control and `?question=` prefill, success screen, animated status
+  timeline and support thread.
+
+**Admin console is complete** against the same mock layer:
+
+- `/admin` — bento control room: five count-up stats with trend chips, questions per day
+  area chart, tickets by category, latest tickets and a live system-health card.
+- `/admin/distributors` — searchable accounts table with onboarding progress, add/edit
+  modals and activate/deactivate confirmations.
+- `/admin/products` — catalogue CRUD with a key/value specification editor.
+- `/admin/knowledge` — drag-and-drop PDF upload, chunk counts, delete confirmation and a
+  per-manual pipeline (Uploaded → Processing → Indexed/Failed) that polls every 3s.
+- `/admin/tickets` and `/admin/tickets/:id` — filterable bulk queue, status and owner
+  controls, reply composer, animated status badge and history timeline.
+- `/admin/analytics` — questions over time, abstain gauge, most asked products,
+  resolution time and the unanswered-question watchlist.
+
+Flip `VITE_USE_MOCK=false` and point `VITE_API_BASE_URL` at FastAPI when the backend
+lands; every screen already talks to `src/api/` only.
+
+Distributors are assumed to be **new to the Biorad Medisys product range**, so product
+copy, onboarding and assistant prompts should stay plain-language and explain terminology
+on first use.
+
+
+---
+
+[![Restore to base44](https://img.shields.io/badge/Restore%20to-BASE44-orange?style=for-the-badge&logo=rocket)](https://app.base44.com/apps)

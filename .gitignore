@@ -1,0 +1,19 @@
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.sw?
+
+# Root Python virtualenvs
+/venv/
+/.venv/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Environment files
+.env
+.env.*
+!.env.example
